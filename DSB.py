@@ -4,34 +4,35 @@ import paho.mqtt.client as mqtt
 import json
 import queue
 
-# --- MQTT Setup ---
 BROKER = "localhost"
 PORT = 1883
 TOPIC = "pc/stats"
 
-# --- Globale Variablen ---
 latest_data = {
     "cpu_usage": 0,
-    "cpu_freq": 0,
     "ram_usage": 0,
+    "ram_total": 0,
+    "ram_used": 0,
+    "cpu_cores": 0,
     "gpu_usage": 0,
-    "gpu_temp": 0
+    "gpu_temp": 0,
+    "gpu_mem_usage": 0,
+    "gpu_mem_used": 0,
+    "gpu_power": 0
 }
 
-data_queue = queue.Queue()  # Thread-sichere Queue
+data_queue = queue.Queue()
 
-# --- MQTT Callback Funktionen ---
 def on_connect(client, userdata, flags, rc):
-    print("Verbunden mit MQTT-Broker, Code:", rc)
     client.subscribe(TOPIC)
 
 def on_message(client, userdata, msg):
     try:
         payload = msg.payload.decode("utf-8")
         data = json.loads(payload)
-        data_queue.put(data)  # Thread-sicher
-    except Exception as e:
-        print("Fehler beim Verarbeiten:", e)
+        data_queue.put(data)
+    except:
+        pass
 
 client = mqtt.Client()
 client.on_connect = on_connect
@@ -39,81 +40,67 @@ client.on_message = on_message
 client.connect(BROKER, PORT, 60)
 client.loop_start()
 
-# --- GUI Setup ---
 root = tk.Tk()
 root.title("PC Dashboard")
-root.geometry("800x480")
-root.configure(bg="#1e1e2f")
+root.configure(bg="#1e1e1e")
 
-# --- Metrics Setup ---
-metrics = ["cpu_usage", "cpu_freq", "ram_usage", "gpu_usage", "gpu_temp"]
+# --- Vollbild ---
+root.attributes("-fullscreen", True)
+
+percent_metrics = ["cpu_usage", "ram_usage", "gpu_usage", "gpu_mem_usage"]
+text_metrics = ["ram_total", "ram_used", "cpu_cores", "gpu_temp", "gpu_mem_used", "gpu_power"]
+
 labels = {}
 bars = {}
 
-# --- Modern Colors & Fonts ---
-FONT_LABEL = ("Helvetica", 16, "bold")
-FONT_VALUE = ("Helvetica", 16)
-BAR_HEIGHT = 25
+FONT_LABEL = ("Helvetica", 20, "bold")
+FONT_VALUE = ("Helvetica", 20)
+BAR_HEIGHT = 30
 
-def get_color(value):
-    """Farben: grün <50%, gelb <80%, rot >=80%"""
-    if value < 50:
-        return "#4caf50"
-    elif value < 80:
-        return "#ffeb3b"
-    else:
-        return "#f44336"
-
-# --- Style Setup ---
 style = ttk.Style()
-style.theme_use('clam')  # Modernere Theme
-for metric in metrics:
+style.theme_use('clam')
+for metric in percent_metrics:
     style.configure(
         f"{metric}.Horizontal.TProgressbar",
-        troughcolor="#2e2e3f",
-        background="#4caf50",
+        troughcolor="#2e2e2e",
+        background="#ff9800",
         thickness=BAR_HEIGHT
     )
 
-# --- Widgets erstellen ---
-for i, metric in enumerate(metrics):
-    # Metric Name
-    tk.Label(root, text=metric.replace("_", " ").upper(), font=FONT_LABEL, fg="white", bg="#1e1e2f").place(x=20, y=30 + i*70)
-    
-    # Metric Value
-    labels[metric] = tk.Label(root, text="0", font=FONT_VALUE, fg="white", bg="#1e1e2f")
-    labels[metric].place(x=250, y=30 + i*70)
-    
-    # Progressbar
-    bar = ttk.Progressbar(root, orient="horizontal", length=500, mode="determinate",
-                          maximum=100, style=f"{metric}.Horizontal.TProgressbar")
-    bar.place(x=320, y=35 + i*70, height=BAR_HEIGHT)
-    bars[metric] = bar
+all_metrics = percent_metrics + text_metrics
 
-# --- Dashboard Update ---
+for i, metric in enumerate(all_metrics):
+    tk.Label(root, text=metric.replace("_", " ").upper(), font=FONT_LABEL, fg="#ff9800", bg="#1e1e1e").place(x=50, y=50 + i*60)
+    labels[metric] = tk.Label(root, text="0", font=FONT_VALUE, fg="white", bg="#1e1e1e")
+    labels[metric].place(x=300, y=50 + i*60)
+
+    if metric in percent_metrics:
+        bar = ttk.Progressbar(root, orient="horizontal", length=700, mode="determinate",
+                              maximum=100, style=f"{metric}.Horizontal.TProgressbar")
+        bar.place(x=450, y=55 + i*60, height=BAR_HEIGHT)
+        bars[metric] = bar
+
 def update_dashboard():
-    # Neue Daten aus Queue holen
     while not data_queue.empty():
         data = data_queue.get()
         latest_data.update(data)
 
-    # Werte aktualisieren
-    for metric in metrics:
+    for metric in percent_metrics:
         value = latest_data.get(metric, 0)
-        if metric in ["cpu_usage", "ram_usage", "gpu_usage"]:
-            bars[metric]["value"] = value
-            labels[metric]["text"] = f"{value:.0f}%"
-            style.configure(f"{metric}.Horizontal.TProgressbar", background=get_color(value))
-        elif metric == "cpu_freq":
-            labels[metric]["text"] = f"{value:.0f} MHz" if value else "N/A"
-        elif metric == "gpu_temp":
-            labels[metric]["text"] = f"{value:.0f} °C" if value else "N/A"
+        bars[metric]["value"] = value
+        labels[metric]["text"] = f"{value:.0f}%"
 
-    root.after(500, update_dashboard)  # 0,5 s Update
+    labels["gpu_temp"]["text"] = f"{latest_data['gpu_temp']:.0f} °C" if latest_data["gpu_temp"] else "N/A"
+    labels["ram_total"]["text"] = f"{latest_data['ram_total']:.1f} GB"
+    labels["ram_used"]["text"] = f"{latest_data['ram_used']:.1f} GB"
+    labels["gpu_mem_used"]["text"] = f"{latest_data['gpu_mem_used']:.0f} MB"
+    labels["cpu_cores"]["text"] = f"{latest_data['cpu_cores']}"
+    labels["gpu_power"]["text"] = f"{latest_data['gpu_power']:.1f} W" if latest_data["gpu_power"] else "N/A"
+
+    root.after(500, update_dashboard)
 
 update_dashboard()
 
-# --- Exit mit ESC ---
 def exit_app(event):
     root.destroy()
 
